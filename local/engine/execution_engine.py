@@ -241,7 +241,7 @@ class ExecutionEngine:
             adapter = self.account_manager.get_adapter(order.account_id)
             if adapter:
                 try:
-                    adapter.cancel_order(symbol=order.symbol, client_order_id=client_order_id)
+                    adapter.cancel_order(symbol=order.symbol, order_id=order.order_id, client_order_id=client_order_id)
                 except Exception as e:
                     logger.warning(f"LIVE cancel order {client_order_id} on exchange: {e} (proceeding to close locally)")
 

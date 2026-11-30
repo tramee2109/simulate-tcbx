@@ -397,9 +397,11 @@ class TCEXEngineApplication:
         if self.execution_engine:
             self.execution_engine.cancel_stale_orders()
 
-        # 4. Synchronize active reservations strictly with open orders
+        # 4. Synchronize active reservations and risk counts strictly with open orders
         if self.capital_mgr and self.execution_engine:
             self.capital_mgr.sync_with_open_orders(self.execution_engine.open_orders)
+        if self.risk_mgr and self.execution_engine:
+            self.risk_mgr.sync_with_open_orders(self.execution_engine.open_orders)
 
         # 5. Periodically refresh live balances from exchange (every 30s)
         if self.mode == "LIVE" and self.account_mgr:

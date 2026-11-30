@@ -57,13 +57,25 @@ class StrategyManager:
             if strat.status not in ("ACTIVE", "REGISTERED", "PAPER_ONLY"):
                 continue
 
+            # If strategy already has an open order resting on the book, wait for fill or cancel
+            if self.execution_engine and any(o.strategy_id == sid for o in self.execution_engine.open_orders.values()):
+                continue
+
             def _run_strat_tick():
                 strat_ctx = dict(market_data_context)
                 acc_mgr = getattr(self.execution_engine, "account_manager", None)
+                cap_mgr = getattr(self.execution_engine, "capital_manager", None)
                 if acc_mgr and strat.account_id in acc_mgr.accounts:
                     acc_info = acc_mgr.accounts[strat.account_id]
                     strat_ctx["account_vnd"] = acc_info.get("actual_vnd", 100_000_000.0)
                     strat_ctx["account_btc"] = acc_info.get("actual_btc", 0.0)
+                    if cap_mgr:
+                        res = cap_mgr.get_reserved_amounts(strat.account_id)
+                        strat_ctx["unreserved_vnd"] = max(0.0, strat_ctx["account_vnd"] - res.get("VND", 0.0))
+                        strat_ctx["unreserved_btc"] = max(0.0, strat_ctx["account_btc"] - res.get("BTC", 0.0))
+                    else:
+                        strat_ctx["unreserved_vnd"] = strat_ctx["account_vnd"]
+                        strat_ctx["unreserved_btc"] = strat_ctx["account_btc"]
 
                 signal = strat.on_tick(strat_ctx)
                 if signal:

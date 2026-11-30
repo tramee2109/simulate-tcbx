@@ -58,11 +58,12 @@ class BaseStrategy:
         Emits LIMIT SELL signals when conditions are satisfied.
         """
         account_btc = market_data.get("account_btc", 0.0)
+        unreserved_btc = market_data.get("unreserved_btc", account_btc)
         account_vnd = market_data.get("account_vnd", 100_000_000.0)
         best_bid = market_data.get("best_bid")
         current_price = best_bid or market_data.get("mid_price")
 
-        if not current_price or account_btc < self.min_order_qty_btc:
+        if not current_price or unreserved_btc < (self.min_order_qty_btc - 1e-6):
             return None
 
         # Determine reference entry price
@@ -142,6 +143,18 @@ class BaseStrategy:
         # 2. Evaluate strategy alpha signal
         signal = self.generate_signal(market_data)
         if signal:
+            side = signal.get("side", "").upper()
+            if side == "BUY":
+                unreserved_vnd = market_data.get("unreserved_vnd", market_data.get("account_vnd", 100_000_000.0))
+                req_notional = float(signal.get("price", 0.0)) * float(signal.get("quantity", 0.0))
+                if (req_notional - unreserved_vnd) > 1.0:
+                    return None  # Insufficient unreserved cash, skip signal
+            elif side == "SELL":
+                unreserved_btc = market_data.get("unreserved_btc", market_data.get("account_btc", 0.0))
+                req_qty = float(signal.get("quantity", 0.0))
+                if (req_qty - unreserved_btc) > 1e-6:
+                    return None  # Insufficient unreserved BTC, skip signal
+
             self.last_signal_time = now
         return signal
 

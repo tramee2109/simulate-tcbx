@@ -204,6 +204,21 @@ class RiskManager:
 
             return True, "PASSED"
 
+    def sync_with_open_orders(self, open_orders: Dict[str, Any]):
+        """Synchronize open order counts strictly with actually open orders to prevent counter leaks."""
+        with self._lock:
+            new_strat_orders: Dict[str, int] = {}
+            new_acc_orders: Dict[str, int] = {}
+            for order in open_orders.values():
+                sid = getattr(order, "strategy_id", None)
+                aid = getattr(order, "account_id", None)
+                if sid:
+                    new_strat_orders[sid] = new_strat_orders.get(sid, 0) + 1
+                if aid:
+                    new_acc_orders[aid] = new_acc_orders.get(aid, 0) + 1
+            self._open_orders_by_strategy = new_strat_orders
+            self._open_orders_by_account = new_acc_orders
+
     def order_closed(self, account_id: str, strategy_id: str, asset: str = "VND", amount: float = 0.0):
         """Decrement open order counts and release reservations when order fills or cancels."""
         with self._lock:
