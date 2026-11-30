@@ -38,7 +38,8 @@
     "qty_scale": 2,
     "min_qty": 0.01,
     "max_qty": 1.0,
-    "min_notional_vnd": 10000000.0
+    "min_notional_vnd": 10000000.0,
+    "order_ttl_sec": 300.0
   },
   "accounts": [
     {

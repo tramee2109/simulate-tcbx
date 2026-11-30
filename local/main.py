@@ -267,8 +267,11 @@ class TCEXEngineApplication:
             database_manager=self.db,
             maker_fee_bps=exec_cfg.get("maker_fee_bps", 10.0),
             taker_fee_bps=exec_cfg.get("taker_fee_bps", 10.0),
+            order_ttl_sec=exec_cfg.get("order_ttl_sec", 300.0),
         )
-        logger.info(f"Step 12/20: Execution Engine initialized in [{self.mode}] mode.")
+        self.last_reconcile_time = 0.0
+        self.last_balance_refresh_time = 0.0
+        logger.info(f"Step 12/20: Execution Engine initialized in [{self.mode}] mode (Order TTL: {exec_cfg.get('order_ttl_sec', 300.0)}s).")
 
         # 13. Initialize Strategy Manager
         self.strategy_mgr = StrategyManager(
@@ -379,15 +382,40 @@ class TCEXEngineApplication:
             logger.warning("Market data refresh failed; skipping strategy execution tick.")
             return
 
+        now = time.time()
         mid = self.market_data_mgr.get_mid_price()
         bid, ask = self.market_data_mgr.get_best_bid_ask()
         depth = self.market_data_mgr.get_orderbook_depth()
 
-        # 2. Synchronize active reservations strictly with open orders
+        # 2. In LIVE mode, periodically reconcile open orders with TCEX venue (every 10s)
+        if self.mode == "LIVE" and self.execution_engine:
+            if (now - getattr(self, "last_reconcile_time", 0.0)) >= 10.0:
+                self.execution_engine.reconcile_live_orders()
+                self.last_reconcile_time = now
+
+        # 3. Automatically cancel stale limit orders (TTL: default 5 minutes) to free up capital
+        if self.execution_engine:
+            self.execution_engine.cancel_stale_orders()
+
+        # 4. Synchronize active reservations strictly with open orders
         if self.capital_mgr and self.execution_engine:
             self.capital_mgr.sync_with_open_orders(self.execution_engine.open_orders)
 
-        # 3. Update portfolio valuations and live account balances
+        # 5. Periodically refresh live balances from exchange (every 30s)
+        if self.mode == "LIVE" and self.account_mgr:
+            if (now - getattr(self, "last_balance_refresh_time", 0.0)) >= 30.0:
+                for aid, acc_meta in self.account_mgr.accounts.items():
+                    adapter = self.account_mgr.get_adapter(aid)
+                    if adapter:
+                        try:
+                            bals = adapter.get_balances()
+                            acc_meta["actual_vnd"] = bals.get("VND", acc_meta.get("actual_vnd", 0.0))
+                            acc_meta["actual_btc"] = bals.get("BTC", acc_meta.get("actual_btc", 0.0))
+                        except Exception as e:
+                            logger.debug(f"Live balance refresh failed for {aid}: {e}")
+                self.last_balance_refresh_time = now
+
+        # 6. Update portfolio valuations and live account balances
         if self.portfolio_mgr and self.account_mgr:
             for aid, acc_meta in self.account_mgr.accounts.items():
                 self.portfolio_mgr.update_actual_balances(
@@ -398,7 +426,7 @@ class TCEXEngineApplication:
         if mid and self.portfolio_mgr:
             self.portfolio_mgr.update_market_price(mid)
 
-        # 4. Match paper orders if running in PAPER mode
+        # 7. Match paper orders if running in PAPER mode
         if self.mode == "PAPER" and depth:
             self.execution_engine.process_paper_matching(depth)
 

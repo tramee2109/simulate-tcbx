@@ -27,6 +27,7 @@ class ExecutionEngine:
         database_manager: Any = None,
         maker_fee_bps: float = 10.0,  # 0.10%
         taker_fee_bps: float = 10.0,  # 0.10%
+        order_ttl_sec: float = 300.0,  # 5 minutes TTL for resting limit orders
     ):
         self.mode = mode.upper()
         self.account_manager = account_manager
@@ -36,6 +37,7 @@ class ExecutionEngine:
         self.database_manager = database_manager
         self.maker_fee_bps = maker_fee_bps
         self.taker_fee_bps = taker_fee_bps
+        self.order_ttl_sec = order_ttl_sec
 
         # In-memory tracking of open orders: client_order_id -> OrderRecord
         self.open_orders: Dict[str, OrderRecord] = {}
@@ -241,8 +243,7 @@ class ExecutionEngine:
                 try:
                     adapter.cancel_order(symbol=order.symbol, client_order_id=client_order_id)
                 except Exception as e:
-                    logger.error(f"LIVE cancel order failed: {e}")
-                    return False
+                    logger.warning(f"LIVE cancel order {client_order_id} on exchange: {e} (proceeding to close locally)")
 
         order.status = "CANCELED"
         order.updated_at = time.time()
@@ -267,3 +268,137 @@ class ExecutionEngine:
             "CANCELED",
         )
         return True
+
+    def cancel_stale_orders(self, max_age_sec: Optional[float] = None) -> int:
+        """
+        Cancel orders that have been resting longer than max_age_sec without filling.
+        Releases reserved capital and frees up strategy order slots for new market prices.
+        """
+        ttl = max_age_sec if max_age_sec is not None else self.order_ttl_sec
+        now = time.time()
+        stale_order_ids = []
+
+        for cl_oid, order in list(self.open_orders.items()):
+            age = now - getattr(order, "created_at", now)
+            if age >= ttl:
+                stale_order_ids.append(cl_oid)
+
+        canceled = 0
+        for cl_oid in stale_order_ids:
+            try:
+                order = self.open_orders.get(cl_oid)
+                if not order:
+                    continue
+                age = now - getattr(order, "created_at", now)
+                logger.info(
+                    f"[ORDER_TTL] Canceling stale order {cl_oid} for [{order.strategy_id}@{order.account_id}] "
+                    f"(open for {age:.1f}s >= {ttl:.0f}s)"
+                )
+                if self.cancel_order(cl_oid):
+                    canceled += 1
+            except Exception as e:
+                logger.warning(f"[ORDER_TTL] Failed to cancel {cl_oid}: {e}")
+        return canceled
+
+    def reconcile_live_orders(self):
+        """
+        Reconcile local open orders with live orders on TCEX exchange.
+        Orders no longer present on TCEX are treated as filled or executed on venue.
+        """
+        if self.mode != "LIVE" or not self.account_manager:
+            return
+
+        now = time.time()
+        # Group by account to minimize API requests
+        acc_orders: Dict[str, List[OrderRecord]] = {}
+        for o in list(self.open_orders.values()):
+            acc_orders.setdefault(o.account_id, []).append(o)
+
+        for acc_id, local_orders in acc_orders.items():
+            adapter = self.account_manager.get_adapter(acc_id)
+            if not adapter:
+                continue
+            try:
+                ex_orders = adapter.get_open_orders()
+                # Build set of live identifiers on TCEX
+                active_cids = set()
+                active_oids = set()
+                for eo in ex_orders:
+                    cid = eo.get("clientOrderId") or eo.get("origClientOrderId") or eo.get("client_order_id")
+                    oid = str(eo.get("orderId") or eo.get("id") or "")
+                    if cid:
+                        active_cids.add(str(cid))
+                    if oid:
+                        active_oids.add(oid)
+
+                for order in local_orders:
+                    # Grace period: ignore orders placed in last 10s so they have time to settle on venue
+                    if (now - getattr(order, "created_at", now)) < 10.0:
+                        continue
+
+                    cid_str = str(order.client_order_id)
+                    oid_str = str(order.order_id or "")
+
+                    if cid_str not in active_cids and oid_str not in active_oids:
+                        # Order is gone from TCEX open orders -> it has been FILLED on venue!
+                        fill_qty = order.quantity - order.filled_quantity
+                        fill_price = order.price
+                        cost_vnd = fill_price * fill_qty
+                        fee_vnd = cost_vnd * (self.taker_fee_bps / 10_000.0)
+
+                        order.filled_quantity = order.quantity
+                        order.status = "FILLED"
+                        order.updated_at = now
+
+                        fill_id = f"FILL_{uuid.uuid4().hex[:10]}"
+                        fill = FillRecord(
+                            fill_id=fill_id,
+                            order_id=order.order_id,
+                            account_id=order.account_id,
+                            strategy_id=order.strategy_id,
+                            symbol=order.symbol,
+                            side=order.side,
+                            price=fill_price,
+                            quantity=fill_qty,
+                            fee_vnd=fee_vnd,
+                            pnl_vnd=0.0,
+                            timestamp=now,
+                        )
+
+                        if self.database_manager:
+                            self.database_manager.insert_order(order)
+                            self.database_manager.insert_fill(fill)
+
+                        if self.portfolio_manager:
+                            self.portfolio_manager.record_fill(
+                                account_id=order.account_id,
+                                strategy_id=order.strategy_id,
+                                side=order.side,
+                                price=fill_price,
+                                quantity=fill_qty,
+                                fee_vnd=fee_vnd,
+                            )
+
+                        self.open_orders.pop(order.client_order_id, None)
+                        if self.risk_manager:
+                            notional = fill_price * fill_qty if order.side == "BUY" else fill_qty
+                            asset = "VND" if order.side == "BUY" else "BTC"
+                            self.risk_manager.order_closed(order.account_id, order.strategy_id, asset=asset, amount=notional)
+
+                        logger.info(
+                            f"[LIVE_RECONCILE] Order {order.client_order_id} FILLED on TCEX: {fill_qty:.4f} BTC @ {fill_price:,.2f} VND "
+                            f"for {order.strategy_id}@{order.account_id}"
+                        )
+                        log_order_event(
+                            "FILLED",
+                            order.account_id,
+                            order.strategy_id,
+                            order.side,
+                            fill_price,
+                            fill_qty,
+                            order.client_order_id,
+                            "FILLED",
+                            f"Mode=LIVE_RECONCILE | Fee={fee_vnd:,.2f} VND",
+                        )
+            except Exception as e:
+                logger.debug(f"[LIVE_RECONCILE] Reconcile check for {acc_id}: {e}")
