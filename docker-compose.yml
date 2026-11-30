@@ -24,6 +24,8 @@ services:
       - ./logs:/app/local/logs
       - ./data:/app/local/data
       - ./reports:/app/local/reports
+      # Live-mount engine source code for instant updates on git pull
+      - ./local:/app/local
       # Mount CSV securely from host without baking into image
       - ${HOST_ACCOUNT_CSV:-./accounts.csv}:/app/local/accounts.csv:ro
     logging:
