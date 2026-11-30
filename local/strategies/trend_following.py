@@ -11,7 +11,7 @@ from strategies.indicators import calculate_ema, calculate_sma, calculate_macd
 
 
 class STR021_DualEMACrossover(BaseStrategy):
-    """Dual EMA Crossover (9/21 EMA): Enters on golden cross pullback."""
+    """Dual EMA Crossover (9/21 EMA): Buys on golden cross pullback, sells on death cross."""
     def generate_signal(self, market_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         closes = market_data.get("closes", [])
         best_bid = market_data.get("best_bid")
@@ -20,15 +20,19 @@ class STR021_DualEMACrossover(BaseStrategy):
 
         ema9 = calculate_ema(closes, 9)
         ema21 = calculate_ema(closes, 21)
-        if ema9 and ema21 and ema9 > ema21:
-            # Uptrend: Place limit buy at pullback to EMA9
-            limit_price = min(best_bid, round(ema9, 2))
-            return {"side": "BUY", "price": limit_price, "quantity": self.order_size_btc}
+        if ema9 and ema21:
+            if ema9 > ema21:
+                # Uptrend: Place limit buy at pullback to EMA9
+                limit_price = min(best_bid, round(ema9, 2))
+                return {"side": "BUY", "price": limit_price, "quantity": self.order_size_btc}
+            elif ema9 < ema21 and market_data.get("account_btc", 0) >= self.min_order_qty_btc:
+                # Downtrend: Exit / Take profit
+                return {"side": "SELL", "price": round(best_bid, 2), "quantity": self.order_size_btc}
         return None
 
 
 class STR022_MACDTrendRider(BaseStrategy):
-    """MACD Trend Rider: Enters trend when MACD histogram expands upward."""
+    """MACD Trend Rider: Buys when MACD expands upward, sells when momentum flips negative."""
     def generate_signal(self, market_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         closes = market_data.get("closes", [])
         best_bid = market_data.get("best_bid")
@@ -36,8 +40,11 @@ class STR022_MACDTrendRider(BaseStrategy):
             return None
 
         macd, signal, hist = calculate_macd(closes)
-        if hist and hist > 0 and macd and macd > 0:
-            return {"side": "BUY", "price": round(best_bid, 2), "quantity": self.order_size_btc}
+        if hist and macd:
+            if hist > 0 and macd > 0:
+                return {"side": "BUY", "price": round(best_bid, 2), "quantity": self.order_size_btc}
+            elif hist < 0 and macd < 0 and market_data.get("account_btc", 0) >= self.min_order_qty_btc:
+                return {"side": "SELL", "price": round(best_bid, 2), "quantity": self.order_size_btc}
         return None
 
 

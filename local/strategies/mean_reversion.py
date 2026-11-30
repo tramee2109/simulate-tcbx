@@ -16,7 +16,7 @@ from strategies.indicators import (
 
 
 class STR011_RSIMeanReversion(BaseStrategy):
-    """RSI Mean Reversion: Submits limit buy orders when RSI is oversold (< 30)."""
+    """RSI Mean Reversion: Submits limit buy orders when RSI is oversold (< 32), and sells when overbought (> 68)."""
     def generate_signal(self, market_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         closes = market_data.get("closes", [])
         best_bid = market_data.get("best_bid")
@@ -26,11 +26,13 @@ class STR011_RSIMeanReversion(BaseStrategy):
         rsi = calculate_rsi(closes, period=14)
         if rsi and rsi < 32.0:
             return {"side": "BUY", "price": round(best_bid, 2), "quantity": self.order_size_btc}
+        elif rsi and rsi > 68.0 and market_data.get("account_btc", 0) >= self.min_order_qty_btc:
+            return {"side": "SELL", "price": round(best_bid, 2), "quantity": self.order_size_btc}
         return None
 
 
 class STR012_BollingerBandFade(BaseStrategy):
-    """Bollinger Band Fade: Places passive limit order at lower band on extreme divergence."""
+    """Bollinger Band Fade: Buys at lower band, sells at upper band."""
     def generate_signal(self, market_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         closes = market_data.get("closes", [])
         best_bid = market_data.get("best_bid")
@@ -40,11 +42,13 @@ class STR012_BollingerBandFade(BaseStrategy):
         upper, mean, lower = calculate_bollinger_bands(closes, period=20, num_std=2.2)
         if lower and best_bid <= lower:
             return {"side": "BUY", "price": round(lower, 2), "quantity": self.order_size_btc}
+        elif upper and best_bid >= upper and market_data.get("account_btc", 0) >= self.min_order_qty_btc:
+            return {"side": "SELL", "price": round(best_bid, 2), "quantity": self.order_size_btc}
         return None
 
 
 class STR013_VWAPMeanReversion(BaseStrategy):
-    """VWAP Mean Reversion: Buys below VWAP when price stretches beyond standard threshold."""
+    """VWAP Mean Reversion: Buys below VWAP, sells above VWAP extension."""
     def generate_signal(self, market_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         ohlcv = market_data.get("ohlcv", [])
         best_bid = market_data.get("best_bid")
@@ -54,6 +58,8 @@ class STR013_VWAPMeanReversion(BaseStrategy):
         vwap = calculate_vwap(ohlcv)
         if vwap and best_bid < (vwap * 0.996):
             return {"side": "BUY", "price": round(best_bid, 2), "quantity": self.order_size_btc}
+        elif vwap and best_bid > (vwap * 1.004) and market_data.get("account_btc", 0) >= self.min_order_qty_btc:
+            return {"side": "SELL", "price": round(best_bid, 2), "quantity": self.order_size_btc}
         return None
 
 

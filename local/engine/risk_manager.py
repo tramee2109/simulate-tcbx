@@ -204,10 +204,12 @@ class RiskManager:
 
             return True, "PASSED"
 
-    def order_closed(self, account_id: str, strategy_id: str):
-        """Decrement open order counts when order fills or cancels."""
+    def order_closed(self, account_id: str, strategy_id: str, asset: str = "VND", amount: float = 0.0):
+        """Decrement open order counts and release reservations when order fills or cancels."""
         with self._lock:
             if strategy_id in self._open_orders_by_strategy:
                 self._open_orders_by_strategy[strategy_id] = max(0, self._open_orders_by_strategy[strategy_id] - 1)
             if account_id in self._open_orders_by_account:
                 self._open_orders_by_account[account_id] = max(0, self._open_orders_by_account[account_id] - 1)
+            if amount > 0 and self.capital_manager:
+                self.capital_manager.release_for_order(account_id, strategy_id, asset, amount)

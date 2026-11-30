@@ -190,6 +190,21 @@ class CapitalManager:
             logger.info(f"Released reservation {reservation_id}: {amount} {asset}")
             return True
 
+    def release_for_order(self, account_id: str, strategy_id: str, asset: str, amount: float):
+        """Release reservation amounts directly when an order finishes or closes."""
+        with self._lock:
+            asset_upper = asset.upper()
+            if asset_upper == "VND":
+                if account_id in self._account_reserved:
+                    self._account_reserved[account_id]["VND"] = max(0.0, self._account_reserved[account_id]["VND"] - amount)
+                if strategy_id in self._strategy_capital:
+                    self._strategy_capital[strategy_id]["active_reserved_vnd"] = max(
+                        0.0, self._strategy_capital[strategy_id]["active_reserved_vnd"] - amount
+                    )
+            elif asset_upper == "BTC":
+                if account_id in self._account_reserved:
+                    self._account_reserved[account_id]["BTC"] = max(0.0, self._account_reserved[account_id]["BTC"] - amount)
+
     def get_reserved_amounts(self, account_id: str) -> Dict[str, float]:
         with self._lock:
             return dict(self._account_reserved.get(account_id, {"VND": 0.0, "BTC": 0.0}))

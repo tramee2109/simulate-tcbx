@@ -111,7 +111,9 @@ class ExecutionEngine:
             if not adapter:
                 order.status = "REJECTED"
                 order.notes = "No active adapter for account"
-                self.risk_manager.order_closed(account_id, strategy_id)
+                notional = price * quantity if side_upper == "BUY" else quantity
+                asset = "VND" if side_upper == "BUY" else "BTC"
+                self.risk_manager.order_closed(account_id, strategy_id, asset=asset, amount=notional)
                 return False, client_order_id, "No active adapter for account"
 
             try:
@@ -128,7 +130,9 @@ class ExecutionEngine:
             except Exception as e:
                 order.status = "REJECTED"
                 order.notes = str(e)
-                self.risk_manager.order_closed(account_id, strategy_id)
+                notional = price * quantity if side_upper == "BUY" else quantity
+                asset = "VND" if side_upper == "BUY" else "BTC"
+                self.risk_manager.order_closed(account_id, strategy_id, asset=asset, amount=notional)
                 log_order_event("FAILED", account_id, strategy_id, side_upper, price, quantity, client_order_id, "REJECTED", f"Error={e}")
                 return False, client_order_id, f"LIVE submission failed: {e}"
 
@@ -205,7 +209,9 @@ class ExecutionEngine:
                 # Clean open order tracking
                 self.open_orders.pop(cl_oid, None)
                 if self.risk_manager:
-                    self.risk_manager.order_closed(order.account_id, order.strategy_id)
+                    notional = order.price * fill_qty if order.side == "BUY" else fill_qty
+                    asset = "VND" if order.side == "BUY" else "BTC"
+                    self.risk_manager.order_closed(order.account_id, order.strategy_id, asset=asset, amount=notional)
 
                 logger.info(
                     f"[PAPER_FILL] Order {cl_oid} FILLED: {fill_qty:.4f} BTC @ {fill_price:,.2f} VND "
@@ -245,7 +251,9 @@ class ExecutionEngine:
         if self.database_manager:
             self.database_manager.insert_order(order)
         if self.risk_manager:
-            self.risk_manager.order_closed(order.account_id, order.strategy_id)
+            notional = order.price * order.quantity if order.side == "BUY" else order.quantity
+            asset = "VND" if order.side == "BUY" else "BTC"
+            self.risk_manager.order_closed(order.account_id, order.strategy_id, asset=asset, amount=notional)
 
         logger.info(f"Canceled order {client_order_id} for [{order.strategy_id}@{order.account_id}]")
         log_order_event(

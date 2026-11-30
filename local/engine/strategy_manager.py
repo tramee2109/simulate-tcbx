@@ -58,7 +58,14 @@ class StrategyManager:
                 continue
 
             def _run_strat_tick():
-                signal = strat.on_tick(market_data_context)
+                strat_ctx = dict(market_data_context)
+                acc_mgr = getattr(self.execution_engine, "account_manager", None)
+                if acc_mgr and strat.account_id in acc_mgr.accounts:
+                    acc_info = acc_mgr.accounts[strat.account_id]
+                    strat_ctx["account_vnd"] = acc_info.get("actual_vnd", 100_000_000.0)
+                    strat_ctx["account_btc"] = acc_info.get("actual_btc", 0.0)
+
+                signal = strat.on_tick(strat_ctx)
                 if signal:
                     stats["signals_generated"] += 1
                     side = signal.get("side")
