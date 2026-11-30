@@ -207,7 +207,14 @@ def format_table(rows: List[Dict[str, Any]], market: str) -> str:
 
 def main():
     default_dir = os.path.dirname(os.path.abspath(__file__))
-    default_csv = os.path.abspath(os.path.join(default_dir, "..", "new-temp-accounts-global (1).csv"))
+    csv_candidates = [
+        os.path.join(default_dir, "accounts.csv"),
+        "/app/local/accounts.csv",
+        os.path.join(default_dir, "..", "accounts.csv"),
+        os.path.join(default_dir, "new-temp-accounts-global (1).csv"),
+        os.path.abspath(os.path.join(default_dir, "..", "new-temp-accounts-global (1).csv")),
+    ]
+    default_csv = next((c for c in csv_candidates if os.path.isfile(c)), csv_candidates[-1])
 
     parser = argparse.ArgumentParser(description="Check The20 Simulation account balances.")
     parser.add_argument(
