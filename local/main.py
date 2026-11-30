@@ -383,11 +383,22 @@ class TCEXEngineApplication:
         bid, ask = self.market_data_mgr.get_best_bid_ask()
         depth = self.market_data_mgr.get_orderbook_depth()
 
-        # 2. Update portfolio valuations
-        if mid:
+        # 2. Synchronize active reservations strictly with open orders
+        if self.capital_mgr and self.execution_engine:
+            self.capital_mgr.sync_with_open_orders(self.execution_engine.open_orders)
+
+        # 3. Update portfolio valuations and live account balances
+        if self.portfolio_mgr and self.account_mgr:
+            for aid, acc_meta in self.account_mgr.accounts.items():
+                self.portfolio_mgr.update_actual_balances(
+                    account_id=aid,
+                    actual_vnd=acc_meta.get("actual_vnd", 0.0),
+                    actual_btc=acc_meta.get("actual_btc", 0.0),
+                )
+        if mid and self.portfolio_mgr:
             self.portfolio_mgr.update_market_price(mid)
 
-        # 3. Match paper orders if running in PAPER mode
+        # 4. Match paper orders if running in PAPER mode
         if self.mode == "PAPER" and depth:
             self.execution_engine.process_paper_matching(depth)
 

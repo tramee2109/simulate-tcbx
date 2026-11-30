@@ -205,6 +205,32 @@ class CapitalManager:
                 if account_id in self._account_reserved:
                     self._account_reserved[account_id]["BTC"] = max(0.0, self._account_reserved[account_id]["BTC"] - amount)
 
+    def sync_with_open_orders(self, open_orders: Dict[str, Any]):
+        """Synchronize active reservations strictly with actually open orders to prevent ghost leaks."""
+        with self._lock:
+            new_acc_reserved = {aid: {"VND": 0.0, "BTC": 0.0} for aid in self._account_capital}
+            new_strat_reserved = {sid: 0.0 for sid in self._strategy_capital}
+
+            for order in open_orders.values():
+                aid = getattr(order, "account_id", None)
+                sid = getattr(order, "strategy_id", None)
+                side = getattr(order, "side", "").upper()
+                price = float(getattr(order, "price", 0.0))
+                qty = float(getattr(order, "quantity", 0.0))
+
+                if aid in new_acc_reserved:
+                    if side == "BUY":
+                        new_acc_reserved[aid]["VND"] += (price * qty)
+                        if sid in new_strat_reserved:
+                            new_strat_reserved[sid] += (price * qty)
+                    elif side == "SELL":
+                        new_acc_reserved[aid]["BTC"] += qty
+
+            self._account_reserved = new_acc_reserved
+            for sid, val in new_strat_reserved.items():
+                if sid in self._strategy_capital:
+                    self._strategy_capital[sid]["active_reserved_vnd"] = val
+
     def get_reserved_amounts(self, account_id: str) -> Dict[str, float]:
         with self._lock:
             return dict(self._account_reserved.get(account_id, {"VND": 0.0, "BTC": 0.0}))
