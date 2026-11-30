@@ -123,10 +123,10 @@ class CapitalManager:
                             f"(Deployable cap: {acc_cap['deployable_vnd']:,.2f} VND)"
                         )
 
-                # 3. Available balance check
+                # 3. Available balance check (with small epsilon for float precision)
                 current_acc_reserved = self._account_reserved[account_id]["VND"]
                 unreserved_vnd = available_balance - current_acc_reserved
-                if amount > unreserved_vnd:
+                if (amount - unreserved_vnd) > 1.0:  # 1 VND tolerance
                     return False, (
                         f"Insufficient unreserved VND in account {account_id}: "
                         f"requested {amount:,.2f} VND, available unreserved {unreserved_vnd:,.2f} VND"
@@ -137,10 +137,10 @@ class CapitalManager:
                 strat_cap["active_reserved_vnd"] += amount
 
             elif asset_upper == "BTC":
-                # Validate unreserved BTC ownership (strict no short selling)
+                # Validate unreserved BTC ownership (strict no short selling, with float epsilon tolerance)
                 current_acc_reserved_btc = self._account_reserved[account_id]["BTC"]
                 unreserved_btc = available_balance - current_acc_reserved_btc
-                if amount > unreserved_btc:
+                if (amount - unreserved_btc) > 1e-6:
                     return False, (
                         f"Insufficient unreserved BTC in account {account_id}: "
                         f"requested {amount:.4f} BTC, available unreserved {unreserved_btc:.4f} BTC"
